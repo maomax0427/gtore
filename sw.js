@@ -1,7 +1,7 @@
 // アプリ本体をキャッシュして、電車の中など電波が弱くても勉強できるようにする。
-const CACHE = 'gtore-v3';
+const CACHE = 'gtore-v4';
 const NN = Array.from({ length: 11 }, (_, i) => String(i + 1).padStart(2, '0'));
-const DATA = ['chapters', ...NN.map(n => 'ch' + n), ...NN.map(n => 'more' + n), 'more12', 'mock1'].map(n => `data/${n}.js`);
+const DATA = ['chapters', ...NN.map(n => 'ch' + n), ...NN.map(n => 'more' + n), 'more12', 'mock1', 'mock2'].map(n => `data/${n}.js`);
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', ...DATA, 'manifest.webmanifest', 'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
