@@ -6,7 +6,7 @@ const IV = [0, 1, 3, 7];          // 復習の間隔（日）。box 0〜3 は復
 const MOCKS = [
   { id: 'mini', n: 30, min: 20, ttl: 'ミニ模試', sub: '30問・20分' },
   { id: 'half', n: 70, min: 50, ttl: 'ハーフ模試', sub: '70問・50分' },
-  { id: 'full', n: 145, min: 100, ttl: '本番模試', sub: '145問・100分（本番と同じ）' },
+  { id: 'full', n: 145, ttl: 'ランダム145問', sub: '145問' },   // 時間は本番に合わせて S.mmin で選ぶ
 ];
 
 const $ = s => document.querySelector(s);
@@ -34,7 +34,7 @@ const IC = {
 const TABS = [['home', 'ホーム', IC.home], ['course', '講座', IC.book], ['review', '復習', IC.redo], ['mock', '模試', IC.timer], ['stats', '記録', IC.chart]];
 
 // ---------- 保存 ----------
-function blank() { return { v: 1, exam: '', goal: 20, theme: '', q: {}, cards: {}, seen: {}, days: {}, mocks: [] }; }
+function blank() { return { v: 1, exam: '', goal: 20, theme: '', q: {}, cards: {}, seen: {}, days: {}, mocks: [], mmin: 120, run: null }; }
 function load() {
   try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.v === 1) return Object.assign(blank(), s); } catch (e) { /* 読めなければ新規 */ }
   return blank();
@@ -55,8 +55,9 @@ function summary(qs) {
   }
   return { total: qs.length, done, n, c, acc: pct(c, n), wrong, master };
 }
-const dueList = () => G.qs.filter(q => { const s = S.q[q.id]; return s && s.box < 4 && s.due <= today(); });
-const wrongList = () => G.qs.filter(q => { const s = S.q[q.id]; return s && s.box < 4; });
+const allQs = [...G.qs, ...G.mocks.flatMap(m => m.qs)];   // 復習には模試で間違えた問題も入れる
+const dueList = () => allQs.filter(q => { const s = S.q[q.id]; return s && s.box < 4 && s.due <= today(); });
+const wrongList = () => allQs.filter(q => { const s = S.q[q.id]; return s && s.box < 4; });
 function streak() {
   let d = today(), n = 0;
   if (!S.days[d]) d = addDays(d, -1);
@@ -115,6 +116,7 @@ function pHome() {
   return `
   <div class="page-h"><h1>Gトレ</h1><span class="pill gd">🔥 ${st}日連続</span></div>
   ${exam}
+  ${S.run ? `<div class="mt12">${runCard()}</div>` : ''}
   <div class="card hero mt12">
     <svg class="ring" viewBox="0 0 76 76"><circle class="bg" cx="38" cy="38" r="${r}"/><circle class="fg" cx="38" cy="38" r="${r}" stroke-dasharray="${L}" stroke-dashoffset="${L * (1 - f)}"/><text x="38" y="38">${Math.round(f * 100)}%</text></svg>
     <div><div class="muted small">今日解いた問題</div><div class="big num">${done}<small>/ ${goal}問</small></div><div class="small muted">${done >= goal ? '今日の目標クリア！🎉' : `あと${goal - done}問で目標達成`}</div></div>
@@ -165,7 +167,7 @@ function lecStatus(ch, lec) {
 
 function pChapter(n) {
   const c = chap(n), qs = qsOf(n), s = summary(qs), cs = cardsOf(n);
-  const wr = qs.filter(q => S.q[q.id] && S.q[q.id].box < 4).length;
+  const wr = wrongList().filter(q => q.ch === n).length;
   return `<button class="back" data-a="pop">${IC.back}講座</button>
   <div class="tiny muted">${chLabel(n)} ・ Udemyセクション${c.sec}</div>
   <div class="page-h" style="margin-top:2px"><h1 style="font-size:24px">${c.emo} ${esc(c.title)}</h1></div>
@@ -243,15 +245,35 @@ function pReview() {
 }
 
 // ---------- 模試 ----------
+const runLeft = r => r.limit - Math.floor((Date.now() - r.t0) / 1000);
+function runCard() {
+  const r = S.run, left = runLeft(r);
+  return `<div class="card pad"><div class="bold">⏳ 解きかけ：${esc(r.ttl)}</div>
+    <div class="small muted">${r.a.filter(x => x !== null).length}/${r.ids.length}問 回答済み ・ ${left > 0 ? `残り約${Math.ceil(left / 60)}分` : '時間切れ（開くと採点します）'}</div>
+    <div class="row2 mt8"><button class="btn primary" data-a="resume">${left > 0 ? '続きから' : '採点する'}</button><button class="btn gray" data-a="dropRun">破棄</button></div></div>`;
+}
 function pMock() {
+  const mm = S.mmin, sec = Math.round(mm * 60 / 145);
   return `<div class="page-h"><h1>模試</h1></div>
-  <p class="small muted" style="margin:-6px 4px 12px">本番（オンライン）は100分・145問ほど。1問あたり約40秒です。全章からバランスよく出題し、終わるまで正解は表示しません。</p>
-  <div class="card list">${MOCKS.map(m => `<button class="li tap" data-a="mock" data-id="${m.id}"><span class="emo">${m.id === 'full' ? '🏁' : m.id === 'half' ? '⏱️' : '⚡'}</span><span class="grow"><div class="ttl">${m.ttl}</div><div class="small muted">${m.sub}</div></span><span class="chev">${IC.chev}</span></button>`).join('')}</div>
+  ${S.run ? runCard() : ''}
+  <div class="sec-h">本番の形式</div>
+  <div class="card"><div class="set-row"><span>試験時間</span><div class="seg">${[[120, '会場 120分'], [100, 'オンライン 100分']].map(([v, l]) => `<button class="${mm === v ? 'on' : ''}" data-a="mmin" data-v="${v}">${l}</button>`).join('')}</div></div></div>
+  <p class="small muted" style="margin:8px 4px 12px">本番は145問ほど。${mm}分なら1問あたり約${sec}秒です。終わるまで正解は表示しません。</p>
+  <div class="card list">${G.mocks.map(m => {
+    const h = S.mocks.filter(x => x.set === m.k), last = h[h.length - 1];
+    return `<button class="li tap" data-a="mockSet" data-k="${m.k}"><span class="emo">🏁</span><span class="grow"><div class="ttl">本番模試 ${esc(m.name)}</div><div class="small muted">${m.qs.length}問・${mm}分 ・ 講座のクイズとは別の問題</div>${last ? `<div class="badges"><span class="pill ${pct(last.c, last.n) >= 70 ? 'ok' : 'ng'}">前回 ${pct(last.c, last.n)}%</span></div>` : ''}</span><span class="chev">${IC.chev}</span></button>`;
+  }).join('')}</div>
+  ${G.mocks.map(m => {
+    const last = S.mocks.filter(x => x.set === m.k).pop();
+    return last ? `<div class="sec-h">${esc(m.name)}の分野別（タップでその分野を解き直す）</div><div class="card">${byBars(last.by, true, m.k)}</div>` : '';
+  }).join('')}
+  <div class="sec-h">講座の問題からランダムに出題</div>
+  <div class="card list">${MOCKS.map(m => `<button class="li tap" data-a="mock" data-id="${m.id}"><span class="emo">${m.id === 'full' ? '🎲' : m.id === 'half' ? '⏱️' : '⚡'}</span><span class="grow"><div class="ttl">${m.ttl}</div><div class="small muted">${m.sub}${m.min ? '' : `・${mm}分`}</div></span><span class="chev">${IC.chev}</span></button>`).join('')}</div>
   <div class="sec-h">これまでの結果</div>
   ${S.mocks.length ? `<div class="card list">${S.mocks.slice().reverse().slice(0, 20).map(m => {
     const p = pct(m.c, m.n);
     return `<div class="li"><span class="grow"><div class="ttl">${esc(m.ttl)} <span class="pill ${p >= 70 ? 'ok' : 'ng'}">${p}%</span></div><div class="small muted">${m.d.replace(/-/g, '/')} ・ ${m.c}/${m.n}問 ・ ${Math.floor(m.sec / 60)}分${m.sec % 60}秒</div></span></div>`;
-  }).join('')}</div>` : `<div class="card empty"><div class="ic">📝</div>まだ受けていません。まずはミニ模試から！</div>`}
+  }).join('')}</div>` : `<div class="card empty"><div class="ic">📝</div>まだ受けていません</div>`}
   <p class="small muted" style="margin:10px 4px">合格ラインは公表されていませんが、目安として7割以上を安定して取れるようにしておくと安心です。</p>`;
 }
 
@@ -283,7 +305,7 @@ function pStats() {
     <label class="set-row tap" style="cursor:pointer"><span>バックアップから読み込む</span><input type="file" accept="application/json" id="importFile" hidden><span class="chev muted">${IC.chev}</span></label>
     <button class="set-row tap" style="width:100%;color:var(--red)" data-a="reset"><span>学習記録をすべて消す</span></button>
   </div>
-  <p class="tiny muted" style="margin:12px 4px">記録はこの端末のブラウザに保存されます。問題 ${G.qs.length}問 ・ 用語 ${G.cards.length}枚 ・ 図解 ${G.lessons.length}本。問題はUdemy講座の章立てに合わせたオリジナルです。</p>`;
+  <p class="tiny muted" style="margin:12px 4px">記録はこの端末のブラウザに保存されます。問題 ${G.qs.length}問 ・ 模試 ${G.mocks.reduce((a, m) => a + m.qs.length, 0)}問 ・ 用語 ${G.cards.length}枚 ・ 図解 ${G.lessons.length}本。問題はUdemy講座の章立てに合わせたオリジナルです。</p>`;
 }
 
 // ---------- 問題セッション ----------
@@ -293,10 +315,25 @@ function startQuiz(qs, opt = {}) {
   Z = {
     kind: 'quiz', mode: opt.mode || 'practice', title: opt.title || '問題', ttl: opt.ttl,
     items: list.slice(0, opt.n || list.length).map(q => ({ q, perm: shuffle([0, 1, 2, 3]), a: null, was: !!(S.q[q.id] && S.q[q.id].w) })),
-    i: 0, t0: Date.now(), limit: (opt.min || 0) * 60, flags: {}, done: false, showPal: false,
+    i: 0, t0: Date.now(), limit: (opt.min || 0) * 60, flags: {}, done: false, showPal: false, set: opt.set || 0,
   };
+  saveRun();
   openOv();
 }
+// 模試は途中経過を保存する（閉じても続きから解ける。時計は本番と同じく止まらない）
+function saveRun() {
+  if (!Z || Z.mode !== 'mock' || Z.done) return;
+  S.run = { ttl: Z.ttl, set: Z.set, ids: Z.items.map(x => x.q.id), perm: Z.items.map(x => x.perm), a: Z.items.map(x => x.a), flags: Z.flags, i: Z.i, t0: Z.t0, limit: Z.limit };
+  save();
+}
+function resumeRun() {
+  const r = S.run, items = r.ids.map((id, k) => ({ q: allQs.find(q => q.id === id), perm: r.perm[k], a: r.a[k], was: false }));
+  if (items.some(x => !x.q)) { S.run = null; save(); render(); return toast('問題が変わったため再開できません'); }
+  Z = { kind: 'quiz', mode: 'mock', title: r.ttl, ttl: r.ttl, set: r.set, items, i: r.i, t0: r.t0, limit: r.limit, flags: r.flags, done: false, showPal: false };
+  if (runLeft(r) <= 0) { finishMock(); toast('時間切れのため採点しました'); }
+  openOv();
+}
+const okToStart = () => !S.run || confirm(`解きかけの「${S.run.ttl}」を破棄して、新しく始めますか？`);
 function mockQs(n) {
   // 章ごとの問題数に比例して配分
   const out = [];
@@ -337,7 +374,7 @@ function ovQuiz() {
   const top = `<div class="ov-top"><button class="x" data-a="quit" aria-label="やめる">${IC.x}</button>
     <div class="grow"><div class="small bold num">${Z.i + 1} / ${N}　<span class="muted">${esc(Z.title)}</span></div><div class="prog mt8" style="margin-top:4px"><i style="width:${(Z.i + (answered && !mock ? 1 : 0)) / N * 100}%"></i></div></div>
     ${mock ? `<span id="timer" class="timer">${fmtSec(Math.max(0, Z.limit - Math.floor((Date.now() - Z.t0) / 1000)))}</span>` : ''}</div>`;
-  const meta = `<div class="qmeta"><span>${c.emo} ${chLabel(q.ch)}</span>${mock ? '' : `<span>・ ${esc(q.lec)}</span>`}${!mock && it.was ? '<span class="pill ng">前に間違えた</span>' : ''}</div>`;
+  const meta = mock ? '<div class="qmeta"></div>' : `<div class="qmeta"><span>${c.emo} ${chLabel(q.ch)}</span><span>・ ${esc(q.lec)}</span>${q.f ? '<span class="pill ac">模試</span>' : ''}${it.was ? '<span class="pill ng">前に間違えた</span>' : ''}</div>`;
   const choices = it.perm.map((k, j) => {
     let cls = '';
     if (mock) cls = it.a === j ? 'sel' : '';
@@ -368,27 +405,42 @@ function finishMock() {
   for (const it of Z.items) {
     const ok = it.a !== null && it.perm[it.a] === 0;
     record(it.q, ok); if (ok) c++;
-    const b = by[it.q.ch] || (by[it.q.ch] = [0, 0]); b[1]++; if (ok) b[0]++;
+    const g = Z.set ? it.q.f : it.q.ch, b = by[g] || (by[g] = [0, 0]); b[1]++; if (ok) b[0]++;
   }
   const sec = Math.min(Z.limit, Math.floor((Date.now() - Z.t0) / 1000));
-  S.mocks.push({ d: today(), ttl: Z.ttl, n: Z.items.length, c, sec, by });
+  S.mocks.push({ d: today(), ttl: Z.ttl, n: Z.items.length, c, sec, by, set: Z.set });
+  S.run = null;
   save();
   Z.done = true; Z.by = by; Z.sec = sec;
   clearInterval(timerId); drawOv(); $('#ov').scrollTop = 0;
 }
 
+// 正解数の棒。fixed = 固定の模試（シラバス10分野）、それ以外は章ごと
+function byBars(by, fixed, k) {
+  return Object.keys(by).map(Number).sort((a, b) => a - b).map(n => {
+    const [c, m] = by[n], q = pct(c, m), lb = fixed ? `${n}. ${esc(G.fields[n - 1])}` : `${chap(n).emo} ${esc(chap(n).title)}`;
+    const inner = `<span class="lb">${lb}</span><span class="tr"><i style="width:${q}%;background:${q >= 70 ? 'var(--green)' : q >= 50 ? 'var(--gold)' : 'var(--red)'}"></i></span><span class="v">${c}/${m}</span>`;
+    return k ? `<button class="hbar tap" style="width:100%" data-a="mockField" data-k="${k}" data-f="${n}">${inner}</button>` : `<div class="hbar">${inner}</div>`;
+  }).join('');
+}
 function ovResult() {
   const N = Z.items.length, okItems = Z.items.filter(it => it.a !== null && it.perm[it.a] === 0), c = okItems.length, p = pct(c, N);
   const wrong = Z.items.filter(it => !okItems.includes(it));
   const msg = p >= 85 ? 'すばらしい！この調子 🎉' : p >= 70 ? '合格ラインの目安クリア！' : p >= 50 ? 'あと少し！間違えた所を復習しよう' : '図解を読み直してから再挑戦しよう';
   return `<div class="ov-top"><button class="x" data-a="quit">${IC.x}</button><div class="grow bold">${esc(Z.title)} の結果</div></div>
   <div class="card result-top mt12"><div class="score num" style="color:${p >= 70 ? 'var(--green)' : 'var(--red)'}">${p}<small>%</small></div><div class="bold">${c} / ${N}問 正解</div><div class="small muted mt8">${msg}${Z.mode === 'mock' ? ` ・ ${Math.floor(Z.sec / 60)}分${Z.sec % 60}秒` : ''}</div></div>
-  ${Z.by ? `<div class="sec-h">章ごとの結果</div><div class="card">${Object.keys(Z.by).map(Number).sort((a, b) => a - b).map(n => { const [k, m] = Z.by[n], q = pct(k, m); return `<div class="hbar"><span class="lb">${chap(n).emo} ${esc(chap(n).title)}</span><span class="tr"><i style="width:${q}%;background:${q >= 70 ? 'var(--green)' : q >= 50 ? 'var(--gold)' : 'var(--red)'}"></i></span><span class="v">${k}/${m}</span></div>`; }).join('')}</div>` : ''}
+  ${Z.by ? `<div class="sec-h">${Z.set ? '分野ごとの結果' : '章ごとの結果'}</div><div class="card">${byBars(Z.by, !!Z.set)}</div>` : ''}
   ${wrong.length ? `<button class="btn primary block mt16" data-a="retryWrong">間違えた ${wrong.length}問 をもう一度</button>
     <div class="sec-h">間違えた問題（タップで解説）</div>
-    <div class="card">${wrong.map(it => `<details class="rv"><summary>${esc(it.q.q)}</summary><div class="ans"><div><b style="color:var(--green)">正解：</b>${esc(it.q.o[0])}</div>${it.a !== null ? `<div class="muted">あなたの答え：${esc(it.q.o[it.perm[it.a]])}</div>` : '<div class="muted">未回答</div>'}<div class="mt8">${esc(it.q.e)}</div><div class="tiny muted mt8">${chLabel(it.q.ch)} ・ ${esc(it.q.lec)}</div></div></details>`).join('')}</div>`
+    <div class="card">${wrong.map(rvRow).join('')}</div>`
     : '<div class="card empty mt16"><div class="ic">💯</div>全問正解！</div>'}
+  ${Z.mode === 'mock' && c ? `<details class="mt16"><summary class="sec-h" style="cursor:pointer">正解した ${c}問も見る（🚩＝見直しを付けた問題）</summary><div class="card">${okItems.map(rvRow).join('')}</div></details>` : ''}
   <button class="btn gray block mt16" data-a="quit">閉じる</button>`;
+}
+// 結果画面の1問（タップで解説、図解へ）
+function rvRow(it) {
+  const ok = it.a !== null && it.perm[it.a] === 0;
+  return `<details class="rv"><summary>${Z.flags[Z.items.indexOf(it)] ? '🚩 ' : ''}${esc(it.q.q)}</summary><div class="ans"><div><b style="color:var(--green)">正解：</b>${esc(it.q.o[0])}</div>${ok ? '' : it.a !== null ? `<div class="muted">あなたの答え：${esc(it.q.o[it.perm[it.a]])}</div>` : '<div class="muted">未回答</div>'}<div class="mt8">${esc(it.q.e)}</div><button class="btn soft sm mt8" data-a="peek" data-ch="${it.q.ch}" data-lec="${esc(it.q.lec)}">📘 図解で確認する</button><div class="tiny muted mt8">${chLabel(it.q.ch)} ・ ${esc(it.q.lec)}</div></div></details>`;
 }
 
 function ovCards() {
@@ -458,31 +510,41 @@ const ACT = {
   chCards: d => startCards(cardsOf(+d.ch), chap(+d.ch).title + 'の用語'),
   mock: d => {
     const m = MOCKS.find(x => x.id === d.id);
-    if (!confirm(`${m.ttl}（${m.sub}）をはじめますか？\n途中でやめると記録されません。`)) return;
-    startQuiz(mockQs(m.n), { mode: 'mock', title: m.ttl, ttl: m.ttl, min: m.min, keep: true });
+    const min = m.min || S.mmin;
+    if (!confirm(`${m.ttl}（${min}分）をはじめますか？\n閉じても続きから解けますが、時計は止まりません。`) || !okToStart()) return;
+    startQuiz(mockQs(m.n), { mode: 'mock', title: m.ttl, ttl: m.ttl, min, keep: true });
   },
+  mockSet: d => {
+    const m = G.mocks.find(x => x.k === +d.k), ttl = `本番模試 ${m.name}`;
+    if (!confirm(`${ttl}（${m.qs.length}問・${S.mmin}分）をはじめますか？\n閉じても続きから解けますが、時計は止まりません。`) || !okToStart()) return;
+    startQuiz(m.qs, { mode: 'mock', title: ttl, ttl, min: S.mmin, set: m.k });
+  },
+  mockField: d => startQuiz(G.mocks.find(x => x.k === +d.k).qs.filter(q => q.f === +d.f), { title: G.fields[d.f - 1] }),
+  mmin: d => { S.mmin = +d.v; save(); render(); },
+  resume: () => resumeRun(),
+  dropRun: () => { if (confirm('解きかけの模試を破棄しますか？（記録されません）')) { S.run = null; save(); render(); } },
   pick: d => {
     const it = Z.items[Z.i], j = +d.j;
-    if (Z.mode === 'mock') { it.a = j; drawOv(); return; }
+    if (Z.mode === 'mock') { it.a = j; saveRun(); drawOv(); return; }
     if (it.a !== null) return;
     it.a = j; record(it.q, it.perm[j] === 0); save(); drawOv();
   },
   next: () => {
     if (Z.mode !== 'mock' && Z.i >= Z.items.length - 1) { Z.done = true; drawOv(); $('#ov').scrollTop = 0; return; }
-    Z.i = Math.min(Z.items.length - 1, Z.i + 1); drawOv(); $('#ov').scrollTop = 0;
+    Z.i = Math.min(Z.items.length - 1, Z.i + 1); saveRun(); drawOv(); $('#ov').scrollTop = 0;
   },
-  prev: () => { Z.i = Math.max(0, Z.i - 1); drawOv(); $('#ov').scrollTop = 0; },
-  jump: d => { Z.i = +d.k; drawOv(); $('#ov').scrollTop = 0; },
+  prev: () => { Z.i = Math.max(0, Z.i - 1); saveRun(); drawOv(); $('#ov').scrollTop = 0; },
+  jump: d => { Z.i = +d.k; saveRun(); drawOv(); $('#ov').scrollTop = 0; },
   pal: () => { Z.showPal = !Z.showPal; drawOv(); },
-  flag: () => { Z.flags[Z.i] = !Z.flags[Z.i]; drawOv(); },
+  flag: () => { Z.flags[Z.i] = !Z.flags[Z.i]; saveRun(); drawOv(); },
   submit: () => {
     const na = Z.items.filter(x => x.a === null).length;
-    if (na && !confirm(`未回答が ${na}問 あります。採点しますか？`)) return;
+    if (!confirm(`${na ? `未回答が ${na}問 あります。` : ''}採点しますか？（答えは変えられなくなります）`)) return;
     finishMock();
   },
   retryWrong: () => startQuiz(Z.items.filter(it => !(it.a !== null && it.perm[it.a] === 0)).map(it => it.q), { title: 'もう一度' }),
   quit: () => {
-    if (Z && Z.kind === 'quiz' && Z.mode === 'mock' && !Z.done && !confirm('模試をやめますか？（記録されません）')) return;
+    if (Z && Z.kind === 'quiz' && Z.mode === 'mock' && !Z.done && !confirm('中断しますか？ 続きから再開できますが、時計は止まりません。')) return;
     closeOv();
   },
   peek: d => openSheet(`<div class="card lesson">${lessonBody(+d.ch, d.lec)}</div>`),
@@ -499,7 +561,7 @@ const ACT = {
   },
   reset: () => {
     if (!confirm('解いた記録・カード・模試の結果をすべて消します。よろしいですか？')) return;
-    const keep = { exam: S.exam, goal: S.goal, theme: S.theme };
+    const keep = { exam: S.exam, goal: S.goal, theme: S.theme, mmin: S.mmin };
     S = Object.assign(blank(), keep); save(); render(); toast('記録を消しました');
   },
 };
