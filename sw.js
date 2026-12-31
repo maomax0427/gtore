@@ -7,8 +7,9 @@ const SHELL = ['./', 'index.html', 'style.css', 'app.js', ...DATA, 'manifest.web
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
+// 同じアドレスのほかのアプリのキャッシュは消さない
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('gtore-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 // ネット優先（問題の追加がすぐ反映される）、つながらなければキャッシュ
 self.addEventListener('fetch', e => {
